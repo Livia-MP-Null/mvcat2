@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
+use App\Core\View;
 use App\Models\Chamado;
 use InvalidArgumentException;
 
 require_once __DIR__ . '/BaseController.php';
+require_once dirname(__DIR__) . '/Core/View.php';
+require_once dirname(__DIR__) . '/Models/Chamado.php';
 
 class ChamadoController extends BaseController
 {
@@ -21,121 +24,165 @@ class ChamadoController extends BaseController
         $this->chamadoModel = new Chamado();
     }
 
-    // Listagem principal em HTML
     public function index(): void
     {
-        $this->render('chamados/index', [
-            'chamados' => $this->chamadoModel->listarTodos(),
-            'erro'     => $_SESSION['flash_erro'] ?? null,
-            'sucesso'  => $_SESSION['flash_sucesso'] ?? null,
+        $this->listar();
+    }
+
+    public function listar(): void
+    {
+        $statusFiltro = trim((string) ($_GET['status'] ?? ''));
+
+        try {
+            $chamados = $statusFiltro !== ''
+                ? $this->chamadoModel->listarPorStatus($statusFiltro)
+                : $this->chamadoModel->listarTodos();
+        } catch (InvalidArgumentException $e) {
+            $_SESSION['flash_erros'] = [$e->getMessage()];
+            $chamados = $this->chamadoModel->listarTodos();
+        }
+
+        View::render('chamados/listar', [
+            'tituloPagina' => 'Chamados - LogiTech',
+            'chamados'     => $chamados,
+            'filtroAtual'  => $statusFiltro,
+            'mensagem'     => $_SESSION['flash_mensagem'] ?? null,
+            'erros'        => $_SESSION['flash_erros'] ?? [],
         ]);
 
-        unset($_SESSION['flash_erro'], $_SESSION['flash_sucesso']);
+        unset($_SESSION['flash_mensagem'], $_SESSION['flash_erros']);
     }
 
-    // Rota antiga de filtro JSON mantida funcionando
-    public function filtrar(string $status = 'aberto'): void
+    public function criar(): void
     {
-        try {
-            $chamados = $this->chamadoModel->listarPorStatus($status);
-            $this->jsonResponse($chamados, 200);
-        } catch (InvalidArgumentException $e) {
-            $this->jsonResponse(['erro' => $e->getMessage()], 400);
-        }
+        View::render('chamados/criar', [
+            'tituloPagina' => 'Novo Chamado - LogiTech',
+            'old'          => $_SESSION['flash_old'] ?? [],
+            'erros'        => $_SESSION['flash_erros'] ?? [],
+        ]);
+
+        unset($_SESSION['flash_old'], $_SESSION['flash_erros']);
     }
 
-    // Nível 1: Carrega o formulário de edição
+    public function salvar(): void
+    {
+        $this->exigirMetodo('POST');
+        $this->validarCsrf();
+
+        $titulo = trim((string) ($_POST['titulo'] ?? ''));
+        $descricao = trim((string) ($_POST['descricao'] ?? ''));
+        $prioridade = trim((string) ($_POST['prioridade'] ?? 'Media'));
+
+        if ($titulo === '') {
+            $_SESSION['flash_erros'] = ['O título é obrigatório.'];
+            $_SESSION['flash_old'] = $_POST;
+            $this->redirecionar('?url=chamado/criar');
+        }
+
+        $this->chamadoModel->criar($titulo, $descricao, $prioridade);
+        $_SESSION['flash_mensagem'] = 'Chamado criado com sucesso!';
+        $this->redirecionar('?url=chamado/listar');
+    }
+
     public function editar(string $id = '0'): void
     {
-        $chamadoId = (int) $id;
-        if ($chamadoId <= 0) {
-            $_SESSION['flash_erro'] = 'Chamado não encontrado';
-            $this->redirect('/chamado');
-        }
+        $chamadoId = (int) ($_GET['id'] ?? $id);
+        $chamado = $chamadoId > 0 ? $this->chamadoModel->buscarPorId($chamadoId) : null;
 
-        $chamado = $this->chamadoModel->buscarPorId($chamadoId);
         if (!$chamado) {
-            $_SESSION['flash_erro'] = 'Chamado não encontrado';
-            $this->redirect('/chamado');
+            $_SESSION['flash_erros'] = ['Chamado não encontrado.'];
+            $this->redirecionar('?url=chamado/listar');
         }
 
-        $this->render('chamados/editar', [
-            'chamado' => $chamado,
-            'old'     => $_SESSION['flash_old'] ?? [],
-            'erro'    => $_SESSION['flash_erro'] ?? null,
+        View::render('chamados/editar', [
+            'tituloPagina' => "Editar Chamado #{$chamadoId}",
+            'chamado'      => $chamado,
+            'old'          => $_SESSION['flash_old'] ?? [],
+            'erros'        => $_SESSION['flash_erros'] ?? [],
         ]);
 
-        unset($_SESSION['flash_old'], $_SESSION['flash_erro']);
+        unset($_SESSION['flash_old'], $_SESSION['flash_erros']);
     }
 
-    // Nível 1 + Nível 2: Atualiza via POST com PRG e regra de Concluido
     public function atualizar(): void
     {
         $this->exigirMetodo('POST');
+        $this->validarCsrf();
 
-        $dados = $this->sanitizarEntrada($_POST);
-        $atual = $this->chamadoModel->buscarPorId($dados['id']);
+        $id = (int) ($_POST['id'] ?? 0);
+        $titulo = trim((string) ($_POST['titulo'] ?? ''));
+        $descricao = trim((string) ($_POST['descricao'] ?? ''));
+        $prioridade = trim((string) ($_POST['prioridade'] ?? ''));
+        $status = trim((string) ($_POST['status'] ?? ''));
 
+        $atual = $this->chamadoModel->buscarPorId($id);
         if (!$atual) {
-            $_SESSION['flash_erro'] = 'Chamado não encontrado';
-            $this->redirect('/chamado');
+            $_SESSION['flash_erros'] = ['Chamado não encontrado.'];
+            $this->redirecionar('?url=chamado/listar');
         }
 
-        // Nível 2: Chamado Concluido não pode ter a prioridade alterada
-        if (($atual['status'] ?? '') === 'Concluido' && $dados['prioridade'] !== ($atual['prioridade'] ?? '')) {
-            $_SESSION['flash_erro'] = 'Chamado com status Concluido não pode ter sua prioridade alterada.';
-            $this->redirect("/chamado/editar/{$dados['id']}");
+        if (($atual['status'] ?? '') === 'Concluido' && $prioridade !== ($atual['prioridade'] ?? '')) {
+            $_SESSION['flash_erros'] = ['Chamado Concluido não pode ter a prioridade alterada.'];
+            $this->redirecionar("?url=chamado/editar&id={$id}");
         }
 
-        $erroValidacao = $this->validarDados($dados);
-        if ($erroValidacao !== null) {
-            $_SESSION['flash_erro'] = $erroValidacao;
-            $_SESSION['flash_old']  = $_POST;
-            $this->redirect("/chamado/editar/{$dados['id']}");
+        $erros = [];
+        if ($titulo === '') {
+            $erros[] = 'O título é obrigatório.';
+        }
+        if (!in_array($prioridade, ['Baixa', 'Media', 'Alta'], true)) {
+            $erros[] = 'Prioridade inválida.';
+        }
+        if (!in_array($status, ['Aberto', 'Em Andamento', 'Concluido'], true)) {
+            $erros[] = 'Status inválido.';
         }
 
-        $this->chamadoModel->atualizar(
-            $dados['id'],
-            $dados['titulo'],
-            $dados['descricao'],
-            $dados['prioridade'],
-            $dados['status']
-        );
+        if (!empty($erros)) {
+            $_SESSION['flash_erros'] = $erros;
+            $_SESSION['flash_old'] = $_POST;
+            $this->redirecionar("?url=chamado/editar&id={$id}");
+        }
 
-        $_SESSION['flash_sucesso'] = 'Chamado atualizado com sucesso!';
-        $this->redirect('/chamado');
+        $this->chamadoModel->atualizar($id, $titulo, $descricao, $prioridade, $status);
+        $_SESSION['flash_mensagem'] = 'Chamado atualizado com sucesso!';
+        $this->redirecionar('?url=chamado/listar');
     }
 
-    // Nível 2: Chamado Concluido não pode ser excluído
     public function excluir(string $id = '0'): void
     {
-        $chamadoId = (int) $id;
+        $this->exigirMetodo('POST');
+        $this->validarCsrf();
+
+        $chamadoId = (int) ($_POST['id'] ?? $id);
         $atual = $this->chamadoModel->buscarPorId($chamadoId);
 
         if (!$atual) {
-            $_SESSION['flash_erro'] = 'Chamado não encontrado';
-            $this->redirect('/chamado');
+            $_SESSION['flash_erros'] = ['Chamado não encontrado.'];
+            $this->redirecionar('?url=chamado/listar');
         }
 
         if (($atual['status'] ?? '') === 'Concluido') {
-            $_SESSION['flash_erro'] = 'Chamado com status Concluido não pode ser excluído por auditoria.';
-            $this->redirect('/chamado');
+            $_SESSION['flash_erros'] = ['Chamado Concluido não pode ser excluído por auditoria.'];
+            $this->redirecionar('?url=chamado/listar');
         }
 
         $this->chamadoModel->excluir($chamadoId);
-        $_SESSION['flash_sucesso'] = 'Chamado excluído com sucesso!';
-        $this->redirect('/chamado');
+        $_SESSION['flash_mensagem'] = 'Chamado excluído com sucesso!';
+        $this->redirecionar('?url=chamado/listar');
     }
 
-    // Nível 3: Endpoint REST JSON
-    public function apiListar(): void
+    private function validarCsrf(): void
     {
-        $this->exigirMetodo('GET');
-        $chamados = $this->chamadoModel->listarTodos();
-        $this->jsonResponse($chamados, 200);
-    }
+        $tokenRecebido = (string) ($_POST['csrf_token'] ?? '');
+        $tokenSessao = (string) ($_SESSION['csrf_token'] ?? '');
 
-    // --- Métodos auxiliares privados (Clean Code da Rubrica) ---
+        if ($tokenRecebido === '' || $tokenSessao === '' || !hash_equals($tokenSessao, $tokenRecebido)) {
+            http_response_code(403);
+            exit('403 Forbidden - Token CSRF inválido ou ausente.');
+        }
+
+        unset($_SESSION['csrf_token']);
+    }
 
     private function exigirMetodo(string $metodoEsperado): void
     {
@@ -146,36 +193,9 @@ class ChamadoController extends BaseController
         }
     }
 
-    private function sanitizarEntrada(array $post): array
+    private function redirecionar(string $destino): never
     {
-        return [
-            'id'         => (int) ($post['id'] ?? 0),
-            'titulo'     => trim((string) ($post['titulo'] ?? '')),
-            'descricao'  => trim((string) ($post['descricao'] ?? '')),
-            'prioridade' => trim((string) ($post['prioridade'] ?? '')),
-            'status'     => trim((string) ($post['status'] ?? '')),
-        ];
-    }
-
-    private function validarDados(array $dados): ?string
-    {
-        $statusPermitidos      = ['Aberto', 'Em Andamento', 'Concluido'];
-        $prioridadesPermitidas = ['Baixa', 'Media', 'Alta'];
-
-        if ($dados['id'] <= 0) {
-            http_response_code(400);
-            return 'ID de chamado inválido.';
-        }
-        if ($dados['titulo'] === '' || mb_strlen($dados['titulo']) > 150) {
-            return 'O título é obrigatório e deve ter no máximo 150 caracteres.';
-        }
-        if (!in_array($dados['prioridade'], $prioridadesPermitidas, true)) {
-            return 'Prioridade inválida.';
-        }
-        if (!in_array($dados['status'], $statusPermitidos, true)) {
-            return 'Status inválido. Use Aberto, Em Andamento ou Concluido.';
-        }
-
-        return null;
+        header("Location: {$destino}");
+        exit;
     }
 }

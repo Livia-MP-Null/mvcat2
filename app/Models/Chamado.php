@@ -67,6 +67,19 @@ class Chamado
         return $dado ?: null;
     }
 
+    public function criar(string $titulo, string $descricao, string $prioridade): bool
+    {
+        $sql = "INSERT INTO chamados (titulo, descricao, prioridade, status)
+                VALUES (:titulo, :descricao, :prioridade, 'Aberto')";
+
+        $stmt = $this->db->prepare($sql);
+        return $stmt->execute([
+            ':titulo'     => $titulo,
+            ':descricao'  => $descricao,
+            ':prioridade' => $prioridade,
+        ]);
+    }
+
     public function atualizar(int $id, string $titulo, string $descricao, string $prioridade, string $status): bool
     {
         $sql = "UPDATE chamados
