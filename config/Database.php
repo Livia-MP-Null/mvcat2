@@ -15,8 +15,8 @@ class Database
         if (self::$instancia === null) {
             try {
                 self::$instancia = new PDO(
-    'pgsql:host=127.0.0.1;port=5432;dbname=mvc',
-    'postgres',
+    'pgsql:host=192.168.10.55;port=5432;dbname=mvc',
+    'mvc',
     'LIli3004',
     [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,

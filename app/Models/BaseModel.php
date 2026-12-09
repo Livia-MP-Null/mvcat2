@@ -23,15 +23,14 @@ abstract class BaseModel
         $stmt->bindValue(':id', $id, PDO::PARAM_INT);
         $stmt->execute();
 
-        $registro = $stmt->fetch();
-        return $registro ?: null;
+        $dado = $stmt->fetch();
+        return $dado ?: null;
     }
 
     public function excluir(int $id): bool
     {
         $stmt = $this->pdo->prepare("DELETE FROM {$this->tabela} WHERE id = :id");
         $stmt->bindValue(':id', $id, PDO::PARAM_INT);
-
         return $stmt->execute();
     }
 }
